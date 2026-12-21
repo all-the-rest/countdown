@@ -1,6 +1,6 @@
 services:
   countdown:
-    image: ghcr.io/reisi007/countdown:latest
+    image: ghcr.io/reisi007/countdown:${DEPLOY_IMAGE_TAG:-latest}
     container_name: countdown
     restart: unless-stopped
     environment:

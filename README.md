@@ -98,6 +98,10 @@ deploy/deploy.sh --dry-run   # geplante Befehle anzeigen
 deploy/deploy.sh             # rsync compose.yaml + docker compose up -d --wait
 ```
 
+Zusätzlich deployt `.github/workflows/deploy.yml` die Compose-Datei nach einem
+Merge auf `main` per OIDC (ohne SSH-Key), sobald die Repo-Variable `DEPLOY_URL`
+gesetzt ist – Details in `deploy/README.md`.
+
 Der Service läuft hinter dem Caddy-Reverse-Proxy unter
 `countdown.all-the.rest`. Caddy erreicht ihn unter `countdown:3000` im externen
 Netz `webnet` (Container-IP `172.18.0.55`); ein Host-Port wird nicht
