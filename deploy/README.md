@@ -9,7 +9,7 @@ Hintergrund und Migration: `strato-vps/docs/plans/portainer-exit.md`.
 
 | Punkt | Wert |
 |---|---|
-| Image | `ghcr.io/reisi007/countdown:latest` |
+| Image | `ghcr.io/reisi007/countdown:${DEPLOY_IMAGE_TAG:-latest}` (Default `latest`) |
 | Stack-Verzeichnis (Host) | `/opt/stacks/countdown` |
 | Compose-Projektname | `countdown` (ergibt sich aus dem Verzeichnisnamen) |
 | Compose-Datei (Host) | `/opt/stacks/countdown/compose.yaml` |
@@ -58,6 +58,45 @@ Die SSH-Verbindung nutzt einen ControlMaster
 (`ControlMaster=auto`, `ControlPath=/tmp/ssh-sync-%r@%h:%p`,
 `ControlPersist=60`), analog zu `caddyfile/sync.sh`. Dadurch teilen sich
 Vorab-Prüfung, `rsync` und der Compose-Aufruf eine Verbindung.
+
+## Automatischer Deploy (OIDC)
+
+`.github/workflows/deploy.yml` deployt den Stack ohne SSH-Key: Ein Push auf
+`main`, der `deploy/docker-compose.yml` oder den Workflow selbst ändert (oder
+ein manueller `workflow_dispatch` auf `main`), holt sich ein kurzlebiges
+OIDC-Token von GitHub (`audience=deploy-vps`) und schickt es als Bearer-Token an
+`POST $DEPLOY_URL/v1/deploy` mit dem Body `{"stack": "countdown"}`. Der
+`deploy-agent` auf dem Host prüft die Claims (Repository gegen seine
+Allowlist, `ref` = `refs/heads/main`, `workflow_ref` aus diesem Repo auf
+`main`), holt die Compose-Datei aus dem Host-Mirror und führt
+`docker compose pull` + `up -d --wait` aus. Das Image selbst baut weiterhin
+`build.yml` und pusht es nach GHCR.
+
+Bekannte Grenze: Ein push-getriggerter Lauf läuft parallel zu `build.yml` und
+rollt nur die Compose-Änderung aus – das passende Image kann daher einen
+Moment später kommen; Watchtower zieht es innerhalb einer Stunde nach.
+App-only-Pushes lösen ihn nicht aus, und ein Rollback ist über
+`compose.yaml.bak-<ts>` auf dem Host oder den `sha-<short>`-Tag in GHCR möglich.
+
+Für einen deterministischen Rollout gibt es `workflow_dispatch` mit dem Input
+`image_tag`: Der Agent setzt ihn beim Deploy als `DEPLOY_IMAGE_TAG` (die
+Compose-Datei nutzt `image: …:${DEPLOY_IMAGE_TAG:-latest}`), sodass ein
+Deploy-Lauf unabhängig vom Image-Build mit einer bestimmten Variante startbar
+ist. Ohne Input bleibt es bei `latest`; die Host-`.env` wird dafür nicht
+gebraucht und nicht verändert. Der Pin ist bewusst temporär: Ein späterer
+manueller `deploy.sh`-Lauf löst wieder auf `latest` auf, und Watchtower zieht
+sha-gepinnte Container nicht nach.
+
+Voraussetzungen:
+
+- der `deploy-agent` läuft auf dem Host und ist per HTTPS erreichbar,
+- die Repository-Variable `DEPLOY_URL` ist gesetzt – ohne sie überspringt der
+  Job den Deploy still (`if: vars.DEPLOY_URL != ''`),
+- in der Host-Allowlist (`/etc/deploy-agent/allowed.repos`) steht
+  `reisi007/countdown countdown deploy/docker-compose.yml`.
+
+`deploy/deploy.sh` bleibt für manuelle Läufe zuständig; die Host-`.env` wird
+weiterhin ausschließlich manuell auf dem Host gepflegt.
 
 ## Netzwerk und Caddy
 

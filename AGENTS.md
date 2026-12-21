@@ -7,7 +7,7 @@ Countdown — a web-based clone of the TV game show with solo and WebRTC multipl
 ## Tech Stack
 
 - **Framework**: Next.js, App Router only (no Pages Router) · **Runtime**: Node.js · **Server**: Express custom server (`server.js`) that also hosts the PeerJS signaling server · **WebRTC**: PeerJS
-- **Styling**: Tailwind CSS v4 + daisyUI v5 (daisyUI is mandatory) · **Font**: Lexend Deca via `next/font/google` · **Language**: TypeScript, strict mode (`tsconfig.json`) · **Package manager**: pnpm · **Tests**: Vitest (unit), Playwright (E2E) · **CI/CD**: GitHub Actions + Docker multi-stage → GHCR; Compose-stack updates via `deploy/deploy.sh`
+- **Styling**: Tailwind CSS v4 + daisyUI v5 (daisyUI is mandatory) · **Font**: Lexend Deca via `next/font/google` · **Language**: TypeScript, strict mode (`tsconfig.json`) · **Package manager**: pnpm · **Tests**: Vitest (unit), Playwright (E2E) · **CI/CD**: GitHub Actions + Docker multi-stage → GHCR; Compose-stack updates via `deploy/deploy.sh` or `.github/workflows/deploy.yml` (OIDC, after merge to `main`)
 - Pinned versions live in `package.json` / `pnpm-lock.yaml`.
 - **No persistent database.** The server's room/player list is volatile in-memory state (`src/lib/db.ts`); scoreboard data is stored in browser `sessionStorage` (`src/lib/scoreboard.ts`). Do not treat either as durable server storage.
 
@@ -48,7 +48,7 @@ Follow this layout; do not invent new top-level folders.
 
 - A push to `main` runs `lint` + `typecheck` + Vitest (`test` job) and Playwright E2E (`e2e` job, inside the official Playwright image, after `pnpm build`); both must be green before the Docker image is built and pushed to GHCR. Pull requests run test+e2e but never push/deploy.
 - The Docker image is built multi-stage (install → build → prune → slim runner `node:26-slim`) and must stay under 150 MB.
-- Deploy Compose changes only with `deploy/deploy.sh` (preview first with `deploy/deploy.sh --dry-run`): it syncs only the Compose file to `/opt/stacks/countdown/compose.yaml` and leaves the host-only `.env` untouched. Never deploy with `docker compose down` or `--build`.
+- Deploy Compose changes only with `deploy/deploy.sh` (preview first with `deploy/deploy.sh --dry-run`) or via `.github/workflows/deploy.yml` after a merge to `main`: it syncs only the Compose file to `/opt/stacks/countdown/compose.yaml` and leaves the host-only `.env` untouched. Never deploy with `docker compose down` or `--build`.
 - The service runs at `countdown.all-the.rest` behind a Caddy reverse proxy.
 
 ## Getting Started (Local Dev)
