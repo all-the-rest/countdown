@@ -9,7 +9,7 @@ Hintergrund und Migration: `strato-vps/docs/plans/portainer-exit.md`.
 
 | Punkt | Wert |
 |---|---|
-| Image | `ghcr.io/reisi007/countdown:${DEPLOY_IMAGE_TAG:-latest}` (Default `latest`) |
+| Image | `ghcr.io/all-the-rest/countdown:${DEPLOY_IMAGE_TAG:-latest}` (Default `latest`) |
 | Stack-Verzeichnis (Host) | `/opt/stacks/countdown` |
 | Compose-Projektname | `countdown` (ergibt sich aus dem Verzeichnisnamen) |
 | Compose-Datei (Host) | `/opt/stacks/countdown/compose.yaml` |
@@ -93,7 +93,7 @@ Voraussetzungen:
 - die Repository-Variable `DEPLOY_URL` ist gesetzt – ohne sie überspringt der
   Job den Deploy still (`if: vars.DEPLOY_URL != ''`),
 - in der Host-Allowlist (`/etc/deploy-agent/allowed.repos`) steht
-  `reisi007/countdown countdown deploy/docker-compose.yml`.
+  `all-the-rest/countdown countdown deploy/docker-compose.yml`.
 
 `deploy/deploy.sh` bleibt für manuelle Läufe zuständig; die Host-`.env` wird
 weiterhin ausschließlich manuell auf dem Host gepflegt.
