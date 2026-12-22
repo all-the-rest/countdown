@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_FILE="$SCRIPT_DIR/docker-compose.yml"
 SSH_TARGET="root@reisinger.pictures"
-STACK_DIR="/opt/stacks/countdown"
+STACK_DIR="/opt/stacks/all-the-rest_countdown"
 REMOTE_COMPOSE="$STACK_DIR/compose.yaml"
 RSYNC_BIN="${RSYNC_BIN:-rsync}"
 CONTROL_PATH="/tmp/ssh-sync-%r@%h:%p"
