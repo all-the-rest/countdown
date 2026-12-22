@@ -10,10 +10,10 @@ Hintergrund und Migration: `strato-vps/docs/plans/portainer-exit.md`.
 | Punkt | Wert |
 |---|---|
 | Image | `ghcr.io/all-the-rest/countdown:${DEPLOY_IMAGE_TAG:-latest}` (Default `latest`) |
-| Stack-Verzeichnis (Host) | `/opt/stacks/countdown` |
-| Compose-Projektname | `countdown` (ergibt sich aus dem Verzeichnisnamen) |
-| Compose-Datei (Host) | `/opt/stacks/countdown/compose.yaml` |
-| Secret-Datei (Host) | `/opt/stacks/countdown/.env`, `root:root 0600` |
+| Stack-Verzeichnis (Host) | `/opt/stacks/all-the-rest_countdown` |
+| Compose-Projektname | `all-the-rest_countdown` (`<owner>_<repo>`, wie der deploy-agent ihn ableitet) |
+| Compose-Datei (Host) | `/opt/stacks/all-the-rest_countdown/compose.yaml` |
+| Secret-Datei (Host) | `/opt/stacks/all-the-rest_countdown/.env`, `root:root 0600` |
 | Docker-Netz | `webnet` (extern, vom Proxy-Stack angelegt) |
 | Statische IP | `172.18.0.55` |
 | Caddy | `countdown.all-the.rest` → `countdown:3000` (Container-IP `172.18.0.55`) |
@@ -26,8 +26,8 @@ Hintergrund und Migration: `strato-vps/docs/plans/portainer-exit.md`.
 - `rsync` lokal und auf dem Host.
 - Das externe Netz `webnet` existiert (Proxy-Stack läuft) und die IP
   `172.18.0.55` ist frei.
-- Das Stack-Verzeichnis `/opt/stacks/countdown` existiert. Es wird **nicht**
-  vom Skript angelegt.
+- Das Stack-Verzeichnis `/opt/stacks/all-the-rest_countdown` existiert. Es wird
+  **nicht** vom Skript angelegt.
 
 ## Deploy
 
@@ -40,10 +40,10 @@ cd deploy
 Was das Skript tut:
 
 1. prüft, ob `deploy/docker-compose.yml` lokal vorhanden ist,
-2. prüft per SSH, ob `/opt/stacks/countdown` auf dem Host existiert,
+2. prüft per SSH, ob `/opt/stacks/all-the-rest_countdown` auf dem Host existiert,
 3. überträgt **ausschließlich** `deploy/docker-compose.yml` per `rsync` nach
-   `/opt/stacks/countdown/compose.yaml`,
-4. führt auf dem Host `docker compose -f /opt/stacks/countdown/compose.yaml up -d --wait` aus.
+   `/opt/stacks/all-the-rest_countdown/compose.yaml`,
+4. führt auf dem Host `docker compose -f /opt/stacks/all-the-rest_countdown/compose.yaml up -d --wait` aus.
 
 Was es bewusst nicht tut:
 
@@ -65,7 +65,7 @@ Vorab-Prüfung, `rsync` und der Compose-Aufruf eine Verbindung.
 `main`, der `deploy/docker-compose.yml` oder den Workflow selbst ändert (oder
 ein manueller `workflow_dispatch` auf `main`), holt sich ein kurzlebiges
 OIDC-Token von GitHub (`audience=deploy-vps`) und schickt es als Bearer-Token an
-`POST $DEPLOY_URL/v1/deploy` mit dem Body `{"stack": "countdown"}`. Der
+`POST $DEPLOY_URL/v1/deploy` mit dem Body `{"stack": "all-the-rest_countdown"}`. Der
 `deploy-agent` auf dem Host prüft die Claims (Repository gegen seine
 Allowlist, `ref` = `refs/heads/main`, `workflow_ref` aus diesem Repo auf
 `main`), holt die Compose-Datei aus dem Host-Mirror und führt
@@ -92,8 +92,9 @@ Voraussetzungen:
 - der `deploy-agent` läuft auf dem Host und ist per HTTPS erreichbar,
 - die Repository-Variable `DEPLOY_URL` ist gesetzt – ohne sie überspringt der
   Job den Deploy still (`if: vars.DEPLOY_URL != ''`),
-- in der Host-Allowlist (`/etc/deploy-agent/allowed.repos`) steht
-  `all-the-rest/countdown countdown deploy/docker-compose.yml`.
+- in der Host-Allowlist (`/etc/deploy-agent/allowed.repos`) ist
+  `all-the-rest/countdown` freigeschaltet (die Allowlist führt `all-the-rest/*`;
+  der Stack-Name wird als `all-the-rest_countdown` abgeleitet).
 
 `deploy/deploy.sh` bleibt für manuelle Läufe zuständig; die Host-`.env` wird
 weiterhin ausschließlich manuell auf dem Host gepflegt.
@@ -125,7 +126,7 @@ erzeugt, überschrieben oder mit-synchronisiert.
 ## Fehlersuche
 
 ```bash
-ssh root@reisinger.pictures 'docker compose -f /opt/stacks/countdown/compose.yaml ps'
-ssh root@reisinger.pictures 'docker compose -f /opt/stacks/countdown/compose.yaml logs -f countdown'
+ssh root@reisinger.pictures 'docker compose -p all-the-rest_countdown -f /opt/stacks/all-the-rest_countdown/compose.yaml ps'
+ssh root@reisinger.pictures 'docker compose -p all-the-rest_countdown -f /opt/stacks/all-the-rest_countdown/compose.yaml logs -f countdown'
 curl -fsS https://countdown.all-the.rest/ >/dev/null && echo OK
 ```

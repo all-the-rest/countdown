@@ -83,9 +83,9 @@ Stack läuft repo-verwaltet auf dem Host:
 
 | Punkt | Wert |
 |-------|------|
-| Stack-Verzeichnis | `/opt/stacks/countdown` |
-| Compose-Projektname | `countdown` |
-| Compose-Datei | `/opt/stacks/countdown/compose.yaml` |
+| Stack-Verzeichnis | `/opt/stacks/all-the-rest_countdown` |
+| Compose-Projektname | `all-the-rest_countdown` |
+| Compose-Datei | `/opt/stacks/all-the-rest_countdown/compose.yaml` |
 | Netz | externes Docker-Netz `webnet`, statische IP `172.18.0.55` |
 | Caddy | `countdown.all-the.rest` → Service-Port 3000 im Netz |
 | Host-Port | keiner — der Dienst ist nur über `webnet` erreichbar |
