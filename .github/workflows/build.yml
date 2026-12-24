@@ -1,3 +1,6 @@
+# Serielle Kette (Schritt 1+2): erst gruene CI inkl. Agent-Gates, dann Image-Build
+# und -Push mit deterministischem, unveraenderlichem Tag sha-<7>. Der Deploy läuft
+# erst danach über workflow_run (auto-deploy.yml) – nie parallel zu diesem Lauf.
 name: Build and Push
 
 on:
@@ -6,6 +9,12 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+
+# Kein Abbrechen laufender Läufe: ein abgebrochener Push könnte ein unvollständiges
+# Tag-Set in GHCR hinterlassen.
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   REGISTRY: ghcr.io
@@ -66,8 +75,28 @@ jobs:
           path: playwright-report/
           retention-days: 7
 
+  # Agent-rule gates (Kopie von agent-gates.yml), damit kein Image ohne grüne
+  # Ratchet-Gates gebaut wird. fetch-depth: 0 ist Pflicht für die Commit-Historie.
+  gates:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Ratchet gates
+        uses: all-the-rest/ratchet-cli@dcb6a489d13aa9c7513584caf739deb7d97dcaee # v0.8.0
+        with:
+          mode: validate
+          version: v0.8.0
+          tier: fast
+          args: --no-ratchet
+
   build-and-push:
-    needs: [test, e2e]
+    needs: [test, e2e, gates]
     # GHCR push/deploy must never run on pull_request events
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -82,6 +111,8 @@ jobs:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # type=sha,format=short erzeugt sha-<7> aus github.sha (unveraenderlich,
+      # exakt das Tag, das auto-deploy.yml aus head_sha ableitet).
       - name: Extract metadata
         id: meta
         uses: docker/metadata-action@v6

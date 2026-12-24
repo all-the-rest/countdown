@@ -78,8 +78,10 @@ countdown/
 
 ## Deployment
 
-Das Image wird bei jedem Push auf `main` gebaut und nach GHCR gepusht. Der
-Stack läuft repo-verwaltet auf dem Host:
+Bei einem Push auf `main` läuft die Kette strikt seriell: erst grüne CI (`test`,
+`e2e`, Agent-Gates), dann Image-Build und -Push nach GHCR mit dem exakten Tag
+`sha-<short>`, erst danach der OIDC-Deploy dieses Tags auf dem Host. Der Stack
+läuft repo-verwaltet auf dem Host:
 
 | Punkt | Wert |
 |-------|------|
@@ -98,9 +100,11 @@ deploy/deploy.sh --dry-run   # geplante Befehle anzeigen
 deploy/deploy.sh             # rsync compose.yaml + docker compose up -d --wait
 ```
 
-Zusätzlich deployt `.github/workflows/deploy.yml` die Compose-Datei nach einem
-Merge auf `main` per OIDC (ohne SSH-Key), sobald die Repo-Variable `DEPLOY_URL`
-gesetzt ist – Details in `deploy/README.md`.
+Nach erfolgreichem Image-Push startet `.github/workflows/auto-deploy.yml` per
+`workflow_run` den OIDC-Deploy über `.github/workflows/deploy.yml` (ohne
+SSH-Key, mit dem exakten `sha-<short>`-Tag), sobald die Repo-Variable
+`DEPLOY_URL` gesetzt ist. Für einen Rollback bleibt `workflow_dispatch` mit
+explizitem `image_tag` verfügbar – Details in `deploy/README.md`.
 
 Der Service läuft hinter dem Caddy-Reverse-Proxy unter
 `countdown.all-the.rest`. Caddy erreicht ihn unter `countdown:3000` im externen

@@ -1,0 +1,73 @@
+# Serielle Kette (Schritt 2 → 3): erst wenn "Build and Push" für den Push auf
+# main vollständig erfolgreich war, stehen Test-, E2E- und Agent-Gates grün und
+# das Image mit dem unveränderlichen Tag sha-<7> ist in GHCR veröffentlicht.
+# Erst dann wird deploy.yml mit genau diesem Tag gestartet. Ein Push-Trigger auf
+# deploy.yml wäre ein Race gegen CI und Image-Build und ist daher entfernt.
+name: Auto Deploy
+
+on:
+  workflow_run:
+    workflows: ["Build and Push"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Nur erfolgreiche main-Pushes dieses Repos – keine PRs, kein workflow_dispatch,
+    # kein fehlgeschlagener oder abgebrochener Build.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.repository == 'all-the-rest/countdown'
+    steps:
+      - name: Dispatch Deploy with exact published image tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+
+          # Deterministisch aus dem gebauten Commit; build.yml veröffentlicht
+          # exakt dieses Tag (type=sha,format=short bzw. type=raw).
+          TAG="sha-${HEAD_SHA:0:7}"
+
+          # main darf zwischenzeitlich nicht weitergelaufen sein: sonst würde ein
+          # veraltetes Image über eine neuere Compose-Datei ausgerollt.
+          CURRENT_SHA="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          if [ "$CURRENT_SHA" != "$HEAD_SHA" ]; then
+            echo "::notice::main advanced to $CURRENT_SHA; skipping stale deploy of $TAG"
+            exit 0
+          fi
+
+          # Absicherung, dass das Tag wirklich öffentlich in GHCR liegt.
+          IMAGE="${GITHUB_REPOSITORY,,}"
+          TOKEN="$(curl -fsS --max-time 30 \
+            "https://ghcr.io/token?service=ghcr.io&scope=repository:${IMAGE}:pull" \
+            | jq -er .token)"
+          STATUS="$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' -I \
+            -H "Authorization: Bearer $TOKEN" \
+            -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+            "https://ghcr.io/v2/${IMAGE}/manifests/$TAG")"
+          if [ "$STATUS" != 200 ]; then
+            echo "::error::GHCR tag $TAG not published (HTTP $STATUS); refusing to deploy"
+            exit 1
+          fi
+
+          # Akzeptiertes TOCTOU: main kann zwischen Frische-Prüfung und Dispatch
+          # weiterlaufen; die Agent-API kennt nur {stack, image_tag} und keinen
+          # Commit-Selektor, ein veraltetes Tag ist daher nicht vollständig
+          # ausgeschlossen (der Agent holt die Compose-Datei weiter von main).
+          # Erst jetzt Deploy mit dem exakten Tag anstossen; deploy.yml sendet
+          # {stack, image_tag} per OIDC an den deploy-agent.
+          gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main -f image_tag="$TAG"

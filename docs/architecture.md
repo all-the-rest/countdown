@@ -127,20 +127,45 @@ useEffect(() => { realHandlerRef.current = handleMessage; }, [handleMessage]);
 
 ## CI/CD Pipeline (GitHub Actions)
 
-1. **Trigger**: Push to `main`
+The chain is strictly serial — GREEN CI → IMAGE BUILD/PUBLISH → DEPLOY of that
+exact tag. No push-triggered deploy races CI or the image build.
+
+1. **Trigger**: Push to `main` (plus `pull_request` and `workflow_dispatch`; PRs
+   never push images or deploy)
 2. **Build VM**: Node 26, pnpm, install deps
-3. **Test + E2E (parallel)**: Lint + Vitest suite + typecheck (`test` job); Playwright E2E
-   (`e2e` job runs inside the official Playwright image
-   `mcr.microsoft.com/playwright:v1.61.1-noble` — Chromium + system deps preinstalled, no
-   per-run `playwright install`; `pnpm build` → `pnpm test:e2e`, HTML report uploaded as artifact)
-4. **Docker Build** (multi-stage, `needs: [test, e2e]`):
+3. **Test + E2E + Agent gates (parallel)**: Lint + Vitest suite + typecheck (`test`
+   job); Playwright E2E (`e2e` job runs inside the official Playwright image
+   `mcr.microsoft.com/playwright:v1.65.1-noble` — Chromium + system deps preinstalled,
+   with fallback `npx playwright install chromium` on browser-version drift;
+   `pnpm build` → `pnpm test:e2e`, HTML report uploaded as artifact); Ratchet
+   agent-rule gates (`gates` job, pinned `v0.8.0`, `fetch-depth: 0`)
+4. **Docker Build** (multi-stage, `needs: [test, e2e, gates]`,
+   `concurrency.cancel-in-progress: false`):
    - Stage 1 (Install): `pnpm install --frozen-lockfile`
    - Stage 2 (Build): `pnpm build` (Next.js production build)
    - Stage 3 (Prune): `pnpm install --prod --frozen-lockfile`
    - Stage 4 (Runner): copy build artifacts + `server.js` + prod deps → slim `node:26-slim`
      image (~120–150 MB)
-5. **Push**: `docker push` to GHCR (private repo → private image)
-6. **Deploy**: `deploy/deploy.sh` (or `.github/workflows/deploy.yml` via OIDC after a merge to `main`) syncs the Compose file and runs `docker compose up -d --wait` in `/opt/stacks/all-the-rest_countdown`.
-7. **Host configuration**: `.env` is maintained only on the host and is never synced from the repository.
+5. **Push**: public GHCR package `ghcr.io/all-the-rest/countdown` with the
+   immutable tag `sha-<7>` (from `github.sha` via `type=sha,format=short`), a branch
+   tag, and `latest` only on the default branch
+6. **Auto-Deploy** (`.github/workflows/auto-deploy.yml`): `workflow_run` on
+   `"Build and Push"` completed with `conclusion == 'success'`, `event == 'push'`,
+   `head_branch == 'main'`; derives `sha-<head_sha:0:7>`, skips if `main` has
+   advanced (freshness check via `gh api repos/$GITHUB_REPOSITORY/commits/main`),
+   verifies the GHCR manifest (anonymous token + HEAD 200), then dispatches
+   `deploy.yml -f image_tag="$TAG"`. Accepted TOCTOU: `main` may still advance
+   between the freshness check and dispatch (the agent API accepts only
+   `{stack, image_tag}`).
+7. **OIDC Deploy** (`.github/workflows/deploy.yml`, no push trigger): requires an
+   explicit validated `image_tag`, mints an OIDC token (`audience=deploy-vps`) and
+   POSTs `{"stack": "all-the-rest_countdown", "image_tag": "sha-<7>"}` to
+   `$DEPLOY_URL/v1/deploy`, requiring HTTP 204 (`--max-time 600`, no retry). The
+   deploy-agent pulls the Compose file from its host mirror and runs
+   `docker compose pull` + `up -d --wait` in `/opt/stacks/all-the-rest_countdown`.
+   `workflow_dispatch` with an explicit tag stays available for rollbacks;
+   `deploy/deploy.sh` stays for manual runs.
+8. **Host configuration**: `.env` is maintained only on the host and is never synced from the repository.
 
-Workflow file: `.github/workflows/build.yml`.
+Workflow files: `.github/workflows/build.yml`, `.github/workflows/auto-deploy.yml`,
+`.github/workflows/deploy.yml` (plus `.github/workflows/agent-gates.yml`).

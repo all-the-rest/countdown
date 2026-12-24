@@ -1,21 +1,18 @@
-# Deploy only: build.yml builds the image and pushes it to GHCR; the
-# deploy-agent on the host pulls the compose file from the host-side mirror
-# and runs `docker compose up -d --wait`. No SSH key, no long-lived secret.
-# Known limit: a push-triggered run races build.yml, so it may roll out the
-# compose change before the matching image exists; Watchtower catches up.
-# For a deterministic rollout use workflow_dispatch with an explicit image_tag.
+# Serielle Kette (Schritt 3): dieser Workflow wird NUR manuell oder von
+# auto-deploy.yml nach erfolgreichem Image-Build aufgerufen und benötigt zwingend
+# ein explizites, bereits veröffentlichtes image_tag (auch für Rollbacks).
+# Kein Push-Trigger: ein Push darf nie mit CI/Image-Build um die Ausrolle race'n.
+# Der deploy-agent auf dem Host holt die Compose-Datei aus seinem Mirror und
+# führt `docker compose pull` + `up -d --wait` aus. Kein SSH-Key, kein Secret.
 name: Deploy
 
 on:
-  push:
-    branches: [main]
-    paths: ['deploy/docker-compose.yml', '.github/workflows/deploy.yml']
   workflow_dispatch:
     inputs:
       image_tag:
-        description: 'Image tag to deploy (empty = latest)'
-        required: false
-        default: ''
+        description: 'Exact published GHCR tag to deploy (e.g. sha-1234567)'
+        required: true
+        type: string
 
 permissions:
   id-token: write    # OIDC token from GitHub
@@ -30,30 +27,57 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Stay silent until the deploy-agent is reachable; the API only accepts main.
-    if: vars.DEPLOY_URL != '' && github.ref == 'refs/heads/main'
+    if: github.repository == 'all-the-rest/countdown' && vars.DEPLOY_URL != '' && github.ref == 'refs/heads/main'
     env:
       DEPLOY_URL: ${{ vars.DEPLOY_URL }}
     steps:
+      - name: Validate image_tag
+        env:
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          set -euo pipefail
+          # Docker-Tag-Grammatik, Verbot von Zeilenumbrüchen (YAML-Injection),
+          # alphanumerischer Anfang, max. 128 Zeichen.
+          case "$IMAGE_TAG" in
+            ''|*[!a-zA-Z0-9_.-]*)
+              echo '::error::image_tag contains invalid characters'
+              exit 1
+              ;;
+          esac
+          if [[ ! "$IMAGE_TAG" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$ ]]; then
+            echo '::error::image_tag must start alphanumeric and be at most 128 characters'
+            exit 1
+          fi
+
       - name: Request OIDC token
         run: |
-          TOKEN=$(curl -sS -f --max-time 30 --retry 2 \
+          set -euo pipefail
+          TOKEN=$(curl -sS -f --max-time 30 \
             -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=deploy-vps" | jq -er .value)
           echo "::add-mask::$TOKEN"
           echo "DEPLOY_TOKEN=$TOKEN" >> "$GITHUB_ENV"
+
       - name: Request deploy
         env:
           IMAGE_TAG: ${{ inputs.image_tag }}
         run: |
-          # The deploy-agent derives the stack from the repository:
-          # <owner>_<repo>, lowercase (never the bare repository name).
+          set -euo pipefail
+          # Der deploy-agent leitet den Stack aus dem Repository ab:
+          # <owner>_<repo>, lowercase (nie der nackte Repository-Name).
+          # Das exakte Tag wird IMMER mitgesendet, niemals `latest` geraten.
           jq -n --arg stack all-the-rest_countdown --arg tag "$IMAGE_TAG" \
-            '{stack: $stack} + (if $tag == "" then {} else {image_tag: $tag} end)' \
-            > body.json
+            '{stack: $stack, image_tag: $tag}' > body.json
           # Deploy kann Minuten dauern (Image-Pull + up --wait): grosszuegiges
           # Timeout, bewusst KEIN --retry – ein abgebrochener Request kann
           # serverseitig schon gelaufen sein, ein Retry wuerde doppelt deployen.
-          curl -fsS --max-time 600 -X POST "$DEPLOY_URL/v1/deploy" \
+          STATUS=$(curl -sS --max-time 600 -o response.body -w '%{http_code}' \
+            -X POST "$DEPLOY_URL/v1/deploy" \
             -H "Authorization: Bearer $DEPLOY_TOKEN" \
             -H 'Content-Type: application/json' \
-            --data @body.json
+            --data @body.json)
+          if [ "$STATUS" != 204 ]; then
+            echo "::error::deploy-agent returned HTTP $STATUS"
+            cat response.body
+            exit 1
+          fi

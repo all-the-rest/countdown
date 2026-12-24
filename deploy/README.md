@@ -9,7 +9,7 @@ Hintergrund und Migration: `strato-vps/docs/plans/portainer-exit.md`.
 
 | Punkt | Wert |
 |---|---|
-| Image | `ghcr.io/all-the-rest/countdown:${DEPLOY_IMAGE_TAG:-latest}` (Default `latest`) |
+| Image | `ghcr.io/all-the-rest/countdown:${DEPLOY_IMAGE_TAG:-latest}` (Auto-Deploy setzt exakt `sha-<short>`, Default `latest` nur für manuelle Läufe) |
 | Stack-Verzeichnis (Host) | `/opt/stacks/all-the-rest_countdown` |
 | Compose-Projektname | `all-the-rest_countdown` (`<owner>_<repo>`, wie der deploy-agent ihn ableitet) |
 | Compose-Datei (Host) | `/opt/stacks/all-the-rest_countdown/compose.yaml` |
@@ -59,33 +59,44 @@ Die SSH-Verbindung nutzt einen ControlMaster
 `ControlPersist=60`), analog zu `caddyfile/sync.sh`. Dadurch teilen sich
 Vorab-Prüfung, `rsync` und der Compose-Aufruf eine Verbindung.
 
-## Automatischer Deploy (OIDC)
+## Automatischer Deploy (OIDC, strikt seriell)
 
-`.github/workflows/deploy.yml` deployt den Stack ohne SSH-Key: Ein Push auf
-`main`, der `deploy/docker-compose.yml` oder den Workflow selbst ändert (oder
-ein manueller `workflow_dispatch` auf `main`), holt sich ein kurzlebiges
-OIDC-Token von GitHub (`audience=deploy-vps`) und schickt es als Bearer-Token an
-`POST $DEPLOY_URL/v1/deploy` mit dem Body `{"stack": "all-the-rest_countdown"}`. Der
-`deploy-agent` auf dem Host prüft die Claims (Repository gegen seine
+Die Kette ist zwingend nacheinander verdrahtet – kein Schritt startet, bevor
+der vorherige erfolgreich abgeschlossen ist:
+
+1. **Grüne CI auf dem exakten Commit** (`.github/workflows/build.yml`): `test`,
+   `e2e` und `gates` (Agent-Rules via Ratchet, Kopie von `agent-gates.yml`)
+   müssen alle grün sein. `concurrency.cancel-in-progress: false` verhindert,
+   dass ein Lauf mitten im Tag-Push abgebrochen wird.
+2. **Image-Build und -Push** (`build-and-push` in `build.yml`, `needs: [test,
+   e2e, gates]`): pusht `ghcr.io/all-the-rest/countdown` mit dem
+   unveränderlichen, deterministischen Tag `sha-<7>` aus `github.sha`.
+   `latest` wird nur auf dem Default-Branch gesetzt.
+3. **Deploy des exakten Tags** (`.github/workflows/auto-deploy.yml` →
+   `.github/workflows/deploy.yml`): `auto-deploy.yml` läuft per `workflow_run`
+   erst bei `conclusion == 'success'`, `event == 'push'` und
+   `head_branch == 'main'` von „Build and Push“. Es leitet `sha-<head_sha:0:7}`
+   ab, prüft per `gh api repos/$GITHUB_REPOSITORY/commits/main`, dass `main`
+   noch auf genau diesem Commit steht (sonst wird das veraltete Tag übersprungen),
+   verifiziert den GHCR-Manifest-Head (HTTP 200) und startet erst dann
+   `gh workflow run deploy.yml -f image_tag="$TAG"`.
+
+`deploy.yml` hat **keinen Push-Trigger** mehr und verlangt ein `image_tag`
+(Validierung gegen die Docker-Tag-Grammatik, ≤ 128 Zeichen, alphanumerischer
+Anfang, kein Zeilenumbruch). Es holt ein kurzlebiges OIDC-Token von GitHub
+(`audience=deploy-vps`) und POSTet es als Bearer-Token an
+`POST $DEPLOY_URL/v1/deploy` mit dem Body
+`{"stack": "all-the-rest_countdown", "image_tag": "sha-<7>"}`; nur HTTP 204
+gilt als Erfolg (`--max-time 600`, bewusst kein `--retry`). Der `deploy-agent`
+auf dem Host prüft die Claims (Repository gegen seine
 Allowlist, `ref` = `refs/heads/main`, `workflow_ref` aus diesem Repo auf
 `main`), holt die Compose-Datei aus dem Host-Mirror und führt
-`docker compose pull` + `up -d --wait` aus. Das Image selbst baut weiterhin
-`build.yml` und pusht es nach GHCR.
+`docker compose pull` + `up -d --wait` aus. Der Agent setzt `DEPLOY_IMAGE_TAG`
+aus dem Request, die Compose-Datei nutzt `image: …:${DEPLOY_IMAGE_TAG:-latest}`.
 
-Bekannte Grenze: Ein push-getriggerter Lauf läuft parallel zu `build.yml` und
-rollt nur die Compose-Änderung aus – das passende Image kann daher einen
-Moment später kommen; Watchtower zieht es innerhalb einer Stunde nach.
-App-only-Pushes lösen ihn nicht aus, und ein Rollback ist über
-`compose.yaml.bak-<ts>` auf dem Host oder den `sha-<short>`-Tag in GHCR möglich.
-
-Für einen deterministischen Rollout gibt es `workflow_dispatch` mit dem Input
-`image_tag`: Der Agent setzt ihn beim Deploy als `DEPLOY_IMAGE_TAG` (die
-Compose-Datei nutzt `image: …:${DEPLOY_IMAGE_TAG:-latest}`), sodass ein
-Deploy-Lauf unabhängig vom Image-Build mit einer bestimmten Variante startbar
-ist. Ohne Input bleibt es bei `latest`; die Host-`.env` wird dafür nicht
-gebraucht und nicht verändert. Der Pin ist bewusst temporär: Ein späterer
-manueller `deploy.sh`-Lauf löst wieder auf `latest` auf, und Watchtower zieht
-sha-gepinnte Container nicht nach.
+Für einen bewussten Rollback bleibt `workflow_dispatch` auf `main` mit
+explizitem `image_tag` (z. B. `sha-1234567`) erhalten; die Host-`.env` wird
+dafür nicht gebraucht und nicht verändert.
 
 Voraussetzungen:
 
@@ -94,10 +105,11 @@ Voraussetzungen:
   Job den Deploy still (`if: vars.DEPLOY_URL != ''`),
 - in der Host-Allowlist (`/etc/deploy-agent/allowed.repos`) ist
   `all-the-rest/countdown` freigeschaltet (die Allowlist führt `all-the-rest/*`;
-  der Stack-Name wird als `all-the-rest_countdown` abgeleitet).
+  der Stack-Name wird als `all-the-rest_countdown` abgeleitet),
+- das GHCR-Paket ist öffentlich pullbar (der Host pullt anonym).
 
 `deploy/deploy.sh` bleibt für manuelle Läufe zuständig; die Host-`.env` wird
-weiterhin ausschließlich manuell auf dem Host gepflegt.
+weiterhin ausschließlich auf dem Host gepflegt.
 
 ## Netzwerk und Caddy
 
@@ -109,9 +121,11 @@ ist ausschließlich über `webnet` erreichbar, nach außen geht nur Caddy.
 
 ## CI/CD
 
-Ein Push auf `main` baut nach grünen Tests das Image und pusht es nach GHCR
-(`.github/workflows/build.yml`). Das Skript rollt Compose-Änderungen aus; ein
-Image-Pull oder -Build ist nicht Bestandteil des Deploy-Skripts.
+Ein Push auf `main` durchläuft strikt seriell: grüne CI (`test`, `e2e`, `gates`)
+→ Image-Build und -Push nach GHCR mit `sha-<7>` (`.github/workflows/build.yml`)
+→ `workflow_run`-Dispatch mit genau diesem Tag (`.github/workflows/auto-deploy.yml`)
+→ OIDC-Deploy (`.github/workflows/deploy.yml`). Ein Image-Pull oder -Build ist
+nicht Bestandteil des Deploy-Skripts.
 
 ## Umgebung
 
