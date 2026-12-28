@@ -127,6 +127,11 @@ Ein Push auf `main` durchläuft strikt seriell: grüne CI (`test`, `e2e`, `gates
 → OIDC-Deploy (`.github/workflows/deploy.yml`). Ein Image-Pull oder -Build ist
 nicht Bestandteil des Deploy-Skripts.
 
+Verifizierter End-to-End-Lauf der Kette (Issue #24) auf Commit `d310f32`:
+Build `52023513770` (success) → Auto-Deploy `52023810085` (success) →
+Deploy `52023828103` (success), Image-Tag `sha-d310f32` aus `github.sha`,
+alle Gates (lint, typecheck, Vitest 263/263, E2E, Ratchet 6/6) grün.
+
 ## Umgebung
 
 | Variable | Default | Beschreibung |
