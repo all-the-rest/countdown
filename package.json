@@ -28,6 +28,7 @@
     "word-list": "^4.1.0"
   },
   "devDependencies": {
+    "@anomaly/tear": "0.4.0",
     "@eslint/eslintrc": "^3.3.7",
     "@playwright/test": "^1.65.1",
     "@tailwindcss/postcss": "^4.3.5",

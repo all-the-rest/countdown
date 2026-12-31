@@ -294,7 +294,7 @@ function parseAndEvaluate(expr: string): number | Error {
       if (op === "+") left = left + right;
       else {
         left = left - right;
-        if (left < 0) throw new Error("Intermediate result must not be negative");
+        if (left <= 0) throw new Error("Intermediate result must be positive");
       }
       t = peek();
     }
